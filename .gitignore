@@ -10,3 +10,4 @@ Release/
 *.pdb
 *.tlog
 log.txt
+log_errors.txt

@@ -3,131 +3,162 @@
 #include <vector>
 #include <algorithm>
 #include <fstream>
+#include <stdexcept> // для std::runtime_error
 
 // ==========================================
-// 1. Интерфейс Наблюдателя (Observer)
+// ЗАДАНИЕ 3: ЦЕПОЧКА ОТВЕТСТВЕННОСТИ (обновленное)
 // ==========================================
-class Observer {
-public:
-    virtual ~Observer() = default;
-    virtual void onWarning(const std::string& message) {}
-    virtual void onError(const std::string& message) {}
-    virtual void onFatalError(const std::string& message) {}
+
+// 1. Типы сообщений
+enum class Type {
+    Warning,
+    Error,
+    FatalError,
+    Unknown
 };
 
-// ==========================================
-// 2. Иерархия классов-наблюдателей
-// ==========================================
-
-// Класс для предупреждений (только консоль)
-class WarningObserver : public Observer {
+// 2. Класс сообщения
+class LogMessage {
+private:
+    Type type_;
+    std::string message_;
 public:
-    void onWarning(const std::string& message) override {
-        std::cout << "[WARNING] " << message << std::endl;
+    LogMessage(Type type, const std::string& message) : type_(type), message_(message) {}
+    Type type() const { return type_; }
+    const std::string& message() const { return message_; }
+};
+
+// 3. Базовый обработчик
+class LogHandler {
+protected:
+    LogHandler* next_handler_ = nullptr;
+public:
+    virtual ~LogHandler() = default;
+
+    LogHandler* set_next(LogHandler* handler) {
+        next_handler_ = handler;
+        return handler;
+    }
+
+    virtual void handle(const LogMessage& msg) {
+        if (next_handler_) {
+            next_handler_->handle(msg);
+        }
     }
 };
 
-// Класс для ошибок (только файл)
-class ErrorObserver : public Observer {
+// 4. Конкретные обработчики
+class FatalErrorHandler : public LogHandler {
+public:
+    void handle(const LogMessage& msg) override {
+        if (msg.type() == Type::FatalError) {
+            // По заданию: выбросить исключение
+            throw std::runtime_error("Fatal Error: " + msg.message());
+        }
+        else {
+            LogHandler::handle(msg); // Передаем дальше
+        }
+    }
+};
+
+class ErrorHandler : public LogHandler {
 private:
     std::string file_path_;
 public:
-    explicit ErrorObserver(const std::string& file_path) : file_path_(file_path) {}
+    explicit ErrorHandler(const std::string& file_path) : file_path_(file_path) {}
 
-    void onError(const std::string& message) override {
-        std::ofstream file(file_path_, std::ios::app);
-        if (file.is_open()) {
-            file << "[ERROR] " << message << std::endl;
+    void handle(const LogMessage& msg) override {
+        if (msg.type() == Type::Error) {
+            // По заданию: записать в файл
+            std::ofstream file(file_path_, std::ios::app);
+            if (file.is_open()) {
+                file << "[ERROR] " << msg.message() << std::endl;
+            }
+        }
+        else {
+            LogHandler::handle(msg);
         }
     }
 };
 
-// Класс для фатальных ошибок (и консоль, и файл)
-class FatalErrorObserver : public Observer {
-private:
-    std::string file_path_;
+class WarningHandler : public LogHandler {
 public:
-    explicit FatalErrorObserver(const std::string& file_path) : file_path_(file_path) {}
-
-    void onFatalError(const std::string& message) override {
-        // 1. Вывод в консоль
-        std::cout << "[FATAL] " << message << std::endl;
-
-        // 2. Вывод в файл
-        std::ofstream file(file_path_, std::ios::app);
-        if (file.is_open()) {
-            file << "[FATAL] " << message << std::endl;
+    void handle(const LogMessage& msg) override {
+        if (msg.type() == Type::Warning) {
+            // По заданию: напечатать в консоль
+            std::cout << "[WARNING] " << msg.message() << std::endl;
+        }
+        else {
+            LogHandler::handle(msg);
         }
     }
 };
 
-// ==========================================
-// 3. Наблюдаемый класс (Subject)
-// ==========================================
-class Observable {
-private:
-    std::vector<Observer*> observers_; // Не владеющие указатели
-
+class UnknownHandler : public LogHandler {
 public:
-    // Добавление наблюдателя
-    void addObserver(Observer* observer) {
-        if (observer) {
-            observers_.push_back(observer);
+    void handle(const LogMessage& msg) override {
+        if (msg.type() == Type::Unknown) {
+            // По заданию: выбросить исключение
+            throw std::runtime_error("Unhandled message: " + msg.message());
         }
-    }
-
-    // Удаление наблюдателя (критически важно для корректного разрушения!)
-    void removeObserver(Observer* observer) {
-        observers_.erase(
-            std::remove(observers_.begin(), observers_.end(), observer),
-            observers_.end()
-        );
-    }
-
-    // Уведомления
-    void warning(const std::string& message) const {
-        for (auto* obs : observers_) {
-            obs->onWarning(message);
-        }
-    }
-
-    void error(const std::string& message) const {
-        for (auto* obs : observers_) {
-            obs->onError(message);
-        }
-    }
-
-    void fatalError(const std::string& message) const {
-        for (auto* obs : observers_) {
-            obs->onFatalError(message);
+        else {
+            LogHandler::handle(msg);
         }
     }
 };
 
 // ==========================================
-// Проверка работы
+// ПРОВЕРКА
 // ==========================================
 int main() {
-    Observable subject;
+    // Создаем обработчики
+    FatalErrorHandler fatal_handler;
+    ErrorHandler error_handler("log_errors.txt");
+    WarningHandler warning_handler;
+    UnknownHandler unknown_handler;
 
-    WarningObserver warn_obs;
-    ErrorObserver error_obs("errors.txt");
-    FatalErrorObserver fatal_obs("fatals.txt");
+    // Строим цепочку: Fatal -> Error -> Warning -> Unknown
+    fatal_handler.set_next(&error_handler)
+        ->set_next(&warning_handler)
+        ->set_next(&unknown_handler);
 
-    // Подписываем наблюдателей
-    subject.addObserver(&warn_obs);
-    subject.addObserver(&error_obs);
-    subject.addObserver(&fatal_obs);
+    // Создаем сообщения
+    LogMessage msg1(Type::FatalError, "Критический сбой!");
+    LogMessage msg2(Type::Error, "Ошибка сохранения.");
+    LogMessage msg3(Type::Warning, "Мало места.");
+    LogMessage msg4(Type::Unknown, "Что-то странное...");
 
-    std::cout << "--- Отправляем события ---" << std::endl;
-    subject.warning("Это предупреждение (только консоль)");
-    subject.error("Это ошибка (только файл)");
-    subject.fatalError("Это фатальная ошибка (консоль + файл)");
+    std::cout << "--- Отправка Warning ---" << std::endl;
+    try {
+        fatal_handler.handle(msg3);
+    }
+    catch (const std::exception& e) {
+        std::cerr << "Poimano iskluchenie: " << e.what() << std::endl;
+    }
 
-    std::cout << "\n--- Отписываем наблюдателя за ошибками ---" << std::endl;
-    subject.removeObserver(&error_obs);
+    std::cout << "\n--- Отправка Error ---" << std::endl;
+    try {
+        fatal_handler.handle(msg2);
+        std::cout << "Ошибка записана в файл log_errors.txt" << std::endl;
+    }
+    catch (const std::exception& e) {
+        std::cerr << "Poimano iskluchenie: " << e.what() << std::endl;
+    }
+    std::cout << "\n--- Отправка FatalError ---" << std::endl;
+    try {
+        fatal_handler.handle(msg1);
+    }
+    catch (const std::exception& e) {
+        std::cerr << "Poimano iskluchenie: " << e.what() << std::endl;
+    }
 
-    std::cout << "Proverte Faily 'errors.txt' и 'fatals.txt' в папке проекта." << std::endl;
+    std::cout << "\n--- Otpravka Unknown ---" << std::endl;
+    try {
+        fatal_handler.handle(msg4);
+    }
+    catch (const std::exception& e) {
+        std::cerr << "Poimano iskluchenie: " << e.what() << std::endl;
+    }
 
     return 0;
 }
