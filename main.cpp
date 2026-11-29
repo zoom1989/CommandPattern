@@ -1,61 +1,133 @@
 #include <iostream>
-#include <fstream>
 #include <string>
+#include <vector>
+#include <algorithm>
+#include <fstream>
 
-// 1. Базовый класс Команды
-class LogCommand {
+// ==========================================
+// 1. Интерфейс Наблюдателя (Observer)
+// ==========================================
+class Observer {
 public:
-    virtual ~LogCommand() = default;
-    virtual void print(const std::string& message) = 0;
+    virtual ~Observer() = default;
+    virtual void onWarning(const std::string& message) {}
+    virtual void onError(const std::string& message) {}
+    virtual void onFatalError(const std::string& message) {}
 };
 
-// 2. Наследник для вывода в консоль
-class ConsoleLogCommand : public LogCommand {
+// ==========================================
+// 2. Иерархия классов-наблюдателей
+// ==========================================
+
+// Класс для предупреждений (только консоль)
+class WarningObserver : public Observer {
 public:
-    void print(const std::string& message) override {
-        std::cout << message << std::endl;
+    void onWarning(const std::string& message) override {
+        std::cout << "[WARNING] " << message << std::endl;
     }
 };
 
-// 3. Наследник для вывода в файл
-class FileLogCommand : public LogCommand {
+// Класс для ошибок (только файл)
+class ErrorObserver : public Observer {
 private:
     std::string file_path_;
 public:
-    explicit FileLogCommand(const std::string& file_path) : file_path_(file_path) {}
+    explicit ErrorObserver(const std::string& file_path) : file_path_(file_path) {}
 
-    void print(const std::string& message) override {
-        // Открываем файл в режиме добавления (append), чтобы не перезаписывать старые логи
+    void onError(const std::string& message) override {
         std::ofstream file(file_path_, std::ios::app);
         if (file.is_open()) {
-            file << message << std::endl;
-            file.close();
-        }
-        else {
-            std::cerr << "Ошибка: не удалось открыть файл " << file_path_ << std::endl;
+            file << "[ERROR] " << message << std::endl;
         }
     }
 };
 
-// 4. Функция, выполняющая команду (в задании опечатка "oid", должно быть "void")
-void print(LogCommand& command, const std::string& message) {
-    command.print(message);
-}
+// Класс для фатальных ошибок (и консоль, и файл)
+class FatalErrorObserver : public Observer {
+private:
+    std::string file_path_;
+public:
+    explicit FatalErrorObserver(const std::string& file_path) : file_path_(file_path) {}
+
+    void onFatalError(const std::string& message) override {
+        // 1. Вывод в консоль
+        std::cout << "[FATAL] " << message << std::endl;
+
+        // 2. Вывод в файл
+        std::ofstream file(file_path_, std::ios::app);
+        if (file.is_open()) {
+            file << "[FATAL] " << message << std::endl;
+        }
+    }
+};
+
+// ==========================================
+// 3. Наблюдаемый класс (Subject)
+// ==========================================
+class Observable {
+private:
+    std::vector<Observer*> observers_; // Не владеющие указатели
+
+public:
+    // Добавление наблюдателя
+    void addObserver(Observer* observer) {
+        if (observer) {
+            observers_.push_back(observer);
+        }
+    }
+
+    // Удаление наблюдателя (критически важно для корректного разрушения!)
+    void removeObserver(Observer* observer) {
+        observers_.erase(
+            std::remove(observers_.begin(), observers_.end(), observer),
+            observers_.end()
+        );
+    }
+
+    // Уведомления
+    void warning(const std::string& message) const {
+        for (auto* obs : observers_) {
+            obs->onWarning(message);
+        }
+    }
+
+    void error(const std::string& message) const {
+        for (auto* obs : observers_) {
+            obs->onError(message);
+        }
+    }
+
+    void fatalError(const std::string& message) const {
+        for (auto* obs : observers_) {
+            obs->onFatalError(message);
+        }
+    }
+};
 
 // ==========================================
 // Проверка работы
 // ==========================================
 int main() {
-    std::cout << "--- Тест: Вывод в консоль ---" << std::endl;
-    ConsoleLogCommand console_logger;
-    print(console_logger, "Привет, это лог в консоль!");
+    Observable subject;
 
-    std::cout << "\n--- Тест: Вывод в файл ---" << std::endl;
-    FileLogCommand file_logger("log.txt");
-    print(file_logger, "Первая строка лога.");
-    print(file_logger, "Вторая строка лога.");
+    WarningObserver warn_obs;
+    ErrorObserver error_obs("errors.txt");
+    FatalErrorObserver fatal_obs("fatals.txt");
 
-    std::cout << "Проверь файл 'log.txt' в папке с проектом." << std::endl;
+    // Подписываем наблюдателей
+    subject.addObserver(&warn_obs);
+    subject.addObserver(&error_obs);
+    subject.addObserver(&fatal_obs);
+
+    std::cout << "--- Отправляем события ---" << std::endl;
+    subject.warning("Это предупреждение (только консоль)");
+    subject.error("Это ошибка (только файл)");
+    subject.fatalError("Это фатальная ошибка (консоль + файл)");
+
+    std::cout << "\n--- Отписываем наблюдателя за ошибками ---" << std::endl;
+    subject.removeObserver(&error_obs);
+
+    std::cout << "Proverte Faily 'errors.txt' и 'fatals.txt' в папке проекта." << std::endl;
 
     return 0;
 }
